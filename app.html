@@ -18,8 +18,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;ba
 #lbox img{width:110px;border-radius:18px;margin-bottom:14px;box-shadow:0 6px 18px rgba(192,21,58,.18)}
 #lbox h2{color:var(--red);font-size:21px;margin-bottom:4px;letter-spacing:-.01em}
 #lbox p{color:var(--mut);font-size:12px;margin-bottom:20px}
-#lpwd{width:100%;padding:12px 40px 12px 14px;border:1.5px solid var(--bd);border-radius:12px;font-size:14px;margin-bottom:10px;text-align:center;display:block;outline:none;transition:border-color .15s var(--ease),box-shadow .15s var(--ease)}
-#lpwd:focus{border-color:var(--red);box-shadow:0 0 0 4px var(--red-lt)}
+#lpwd,#lemail{width:100%;padding:12px 14px;border:1.5px solid var(--bd);border-radius:12px;font-size:14px;margin-bottom:10px;text-align:center;display:block;outline:none;transition:border-color .15s var(--ease),box-shadow .15s var(--ease)}
+#lpwd{padding-right:40px}
+#lpwd:focus,#lemail:focus{border-color:var(--red);box-shadow:0 0 0 4px var(--red-lt)}
+#lbtn:disabled{opacity:.65;cursor:wait;transform:none}
 .pwd-wrap{position:relative}
 .pwd-toggle{position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;padding:6px;color:#9a9aab;display:flex;align-items:center;justify-content:center;border-radius:6px;transition:color .15s var(--ease)}
 .pwd-toggle:hover{color:var(--red)}
@@ -184,9 +186,10 @@ tbody td{padding:8px 11px;vertical-align:middle}
   <div id="lbox">
     <img id="ll" src="" alt="Crazy Cravings">
     <h2>Crazy Cravings</h2>
-    <p>Invoice &amp; Cash Book — Restricted Access</p>
+    <p>Invoice &amp; Cash Book — Authorized Accounts Only</p>
+    <input type="email" id="lemail" placeholder="Company email" autocomplete="username" inputmode="email" aria-label="Company email" onkeydown="if(event.key==='Enter')doLogin()">
     <div class="pwd-wrap">
-      <input type="password" id="lpwd" placeholder="Enter password" onkeydown="if(event.key==='Enter')doLogin()">
+      <input type="password" id="lpwd" placeholder="Password" autocomplete="current-password" aria-label="Password" onkeydown="if(event.key==='Enter')doLogin()">
       <button type="button" class="pwd-toggle" onclick="togglePwd()" aria-label="Show password" title="Show password">
         <svg id="lpwd-eye-open" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/></svg>
         <svg id="lpwd-eye-closed" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8a20.3 20.3 0 0 1 5.06-6.06M9.9 4.24A10.94 10.94 0 0 1 12 4c7 0 11 8 11 8a20.3 20.3 0 0 1-2.88 4.13M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
@@ -739,23 +742,40 @@ function togglePwd(){
   eyeOpen.style.display=showing?'block':'none';
   eyeClosed.style.display=showing?'none':'block';
 }
-function doLogin(){
-  var p=document.getElementById('lpwd').value;
-  if(p==='crazy@admin'||p==='CrazyCravings2026!'){
-    try{sessionStorage.setItem('cc','1');}catch(e){}
-    showApp();
-  } else {
-    var e=document.getElementById('lerr');
-    e.style.display='block';
-    document.getElementById('lpwd').value='';
-    setTimeout(function(){e.style.display='none';},3000);
-  }
+function setLoginError(message){
+  var el=document.getElementById('lerr');
+  if(!el)return;
+  el.textContent=message||'';
+  el.style.display=message?'block':'none';
 }
-document.getElementById('lpwd').addEventListener('keydown',function(e){if(e.key==='Enter')doLogin();});
-
+function doLogin(){
+  if(!_auth){setLoginError('Secure sign-in is still loading. Please try again in a moment.');return;}
+  var email=(document.getElementById('lemail').value||'').trim().toLowerCase();
+  var password=document.getElementById('lpwd').value||'';
+  if(!email||!password){setLoginError('Enter your company email and password.');return;}
+  var btn=document.getElementById('lbtn');
+  btn.disabled=true;btn.textContent='Signing in…';
+  setLoginError('');
+  _auth.signInWithEmailAndPassword(email,password)
+    .catch(function(err){
+      var msg='Unable to sign in. Check your email and password or contact the account administrator.';
+      if(err&&['auth/too-many-requests','auth/network-request-failed'].indexOf(err.code)>=0){
+        msg=err.code==='auth/too-many-requests'?'Too many attempts. Please wait and try again.':'Network error. Check your connection and try again.';
+      }
+      setLoginError(msg);
+    })
+    .then(function(){btn.disabled=false;btn.textContent='Sign In';})
+    .catch(function(){btn.disabled=false;btn.textContent='Sign In';});
+}
+function showLogin(message){
+  document.getElementById('login').style.display='flex';
+  document.getElementById('app').style.display='none';
+  if(message)setLoginError(message);
+}
 function showApp(){
   document.getElementById('login').style.display='none';
   document.getElementById('app').style.display='block';
+  setLoginError('');
   if(typeof LOGO_IMG!=='undefined'){
     document.getElementById('ll').src=LOGO_IMG;
     document.getElementById('hl').src=LOGO_IMG;
@@ -765,18 +785,26 @@ function showApp(){
   renderItems('q');renderItems('i');
   renderEventTypeGroup('q');renderEventTypeGroup('i');
   renderQH();renderIS();renderCB();renderCT();updateStats();renderDash();buildClientDB();
-  loadFirebase();
-  autoNum('q'); // preenche o número da cotação já ao abrir o app
+  autoNum('q');
 }
-
+function clearPrivateClientCache(){
+  ['cc_ledger','cc_quotes','cc_istatus','cc_contacts'].forEach(function(k){
+    try{localStorage.removeItem(k);}catch(e){}
+  });
+  ledger=[];quotes=[];iStatus=[];contacts=[];clientDB={};agendaEvents=[];
+}
+function stopFirestoreListeners(){
+  _firestoreUnsubs.forEach(function(unsub){try{unsub();}catch(e){}});
+  _firestoreUnsubs=[];
+  _firestoreStarted=false;
+}
 function doLogout(){
-  try{sessionStorage.removeItem('cc');}catch(e){}
-  document.getElementById('login').style.display='flex';
-  document.getElementById('app').style.display='none';
+  if(!_auth){showLogin();return;}
+  _auth.signOut().then(function(){
+    // A full reload drops invoice drafts and other private form values from memory.
+    window.location.reload();
+  }).catch(function(){setLoginError('Could not sign out. Please try again.');});
 }
-
-// Check session on load
-try{if(sessionStorage.getItem('cc')==='1')showApp();}catch(e){}
 
 // ─── SETTINGS ────────────────────────────────────────────────────
 function openCfg(){document.getElementById('cfg-url').value=wh;document.getElementById('cfg-modal').classList.add('on');}
@@ -811,10 +839,10 @@ function getAmt(it){
   if(it.ppp!==''&&it.qty!='')return parseFloat(it.ppp||0)*parseFloat(it.qty||0);
   return parseFloat(it.amt)||0;
 }
-function esc(v){return String(v||'').replace(/"/g,'&quot;');}
+function esc(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;').replace(/'/g,'&#39;');}
 // pro PDF, a cidade sempre aparece como "Cidade, ON"
 function cityForPDF(city){city=(city||'').trim().replace(/[,\s]+(ON|Ontario)\.?$/i,'').trim();return city?city+', ON':'';}
-function jsEsc(v){return String(v||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'");}
+function jsEsc(v){return String(v==null?'':v).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/\r/g,'\\r').replace(/\n/g,'\\n').replace(/&/g,'&amp;').replace(/\"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 var EVENT_TYPES=['Corporate','School','Movie Shoot','Wedding','Birthday Party','Public Event','Other'];
 
 // ─── Event Type (formulário principal de Quote/Invoice) ───────────
@@ -1239,7 +1267,7 @@ function renderQH(){
   window._qd=filt;
   filt.forEach(function(e,i){
     var tr=document.createElement('tr');
-    var t0=document.createElement('td');t0.innerHTML='<strong>'+(e.inv_num||'-')+'</strong>';
+    var t0=document.createElement('td');t0.innerHTML='<strong>'+esc(e.inv_num||'-')+'</strong>';
     var t1=document.createElement('td');t1.textContent=e.client_name||'-';
     var t2=document.createElement('td');t2.textContent=e.client_att||'-';t2.style.cssText='color:#888;font-size:11px';
     var t3=document.createElement('td');t3.textContent=e.send_date||'-';
@@ -1421,7 +1449,7 @@ function renderIS(){
       e.status=this.value;localStorage.setItem('cc_istatus',JSON.stringify(iStatus));fbSave('istatus',e.inv_num,e);renderIS();
     });
     t0.appendChild(dotSpan);t0.appendChild(stSel);
-    var t1=document.createElement('td');t1.innerHTML='<strong>'+(e.inv_num||'-')+'</strong>';t1.style.cursor='pointer';
+    var t1=document.createElement('td');t1.innerHTML='<strong>'+esc(e.inv_num||'-')+'</strong>';t1.style.cursor='pointer';
     t1.title='Click to view details';
     t1.addEventListener('click',function(){openInvoiceDetailModal(e.inv_num);});
     // Sent? checkbox (replaces old dropdown to save width)
@@ -1441,7 +1469,7 @@ function renderIS(){
     var t4=document.createElement('td');t4.textContent=e.send_date||'-';
     var t5=document.createElement('td');
     var netTerm=(e.data&&e.data.ev_net)||e.ev_net||'NET 30';
-    t5.innerHTML=(e.due_date||'-')+'<br><span style="font-size:9.5px;color:#aaa">'+netTerm+'</span>';
+    t5.innerHTML=esc(e.due_date||'-')+'<br><span style="font-size:9.5px;color:#aaa">'+esc(netTerm)+'</span>';
     t5.title='Due '+netDays(netTerm)+' days after send date ('+netTerm+')';
     var t6=document.createElement('td');
     var rdIn=document.createElement('input');rdIn.type='date';rdIn.value=e.received_date||'';
@@ -2223,7 +2251,7 @@ function confirmDel(num){
   ov.innerHTML='<div style="background:#fff;border-radius:12px;padding:26px 28px;max-width:360px;width:90%;text-align:center">'
     +'<div style="font-size:34px;margin-bottom:8px">🗑</div>'
     +'<h3 style="margin-bottom:6px">Delete Invoice</h3>'
-    +'<p style="font-size:13px;color:#666;margin-bottom:18px">Delete <strong>'+num+'</strong>? Cannot be undone.</p>'
+    +'<p style="font-size:13px;color:#666;margin-bottom:18px">Delete <strong>'+esc(num)+'</strong>? Cannot be undone.</p>'
     +'<div style="display:flex;gap:8px">'
     +'<button onclick="this.closest(\'[style*=fixed]\').remove()" style="flex:1;padding:9px;background:#f0f0f0;border:none;border-radius:6px;cursor:pointer">Cancel</button>'
     +'<button id="cd-btn" style="flex:1;padding:9px;background:#ef4444;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:700">Delete</button>'
@@ -2424,8 +2452,8 @@ function renderCT(){
     var lastDate=g.records.map(function(r){return r.c.date||'';}).filter(Boolean).sort().pop();
     var evType=g.records[0].c.eventType;
     return '<div class="ct-item'+(ctSelectedCompany===k?' active':'')+'" onclick="selectClient(\''+jsEsc(k)+'\')">'
-      +'<div class="ctn">'+g.company+(evType?' <span class="ct-tag">'+evType+'</span>':'')+'</div>'
-      +'<div class="cts">'+n+' contact'+(n>1?'s':'')+(lastDate?' · '+lastDate:'')+'</div></div>';
+      +'<div class="ctn">'+esc(g.company)+(evType?' <span class="ct-tag">'+esc(evType)+'</span>':'')+'</div>'
+      +'<div class="cts">'+n+' contact'+(n>1?'s':'')+(lastDate?' · '+esc(lastDate):'')+'</div></div>';
   }).join('');
   renderClientDetail(groups);
 }
@@ -2516,7 +2544,7 @@ function renderClientDetail(groups){
       var owedNow=currentBalanceOwed(e);
       var amtHtml=Math.abs(owedNow-(e.total||0))>0.005?'$ '+(e.total||0).toFixed(2)+' <span style="color:#C0153A">(owing $ '+owedNow.toFixed(2)+')</span>':'$ '+(e.total||0).toFixed(2);
       return '<div style="display:flex;justify-content:space-between;font-size:12px;padding:6px 0;border-bottom:1px solid #f5f5f8">'
-        +'<span>'+(e.inv_num||'-')+'</span><span style="color:'+color+'">'+lbl+'</span><span>'+amtHtml+'</span></div>';
+        +'<span>'+esc(e.inv_num||'-')+'</span><span style="color:'+color+'">'+lbl+'</span><span>'+amtHtml+'</span></div>';
     }).join('');
     if(hist.length>6)html+='<div style="font-size:11px;color:var(--mut);margin-top:6px">+ '+(hist.length-6)+' more — see Invoice Status tab</div>';
   } else {
@@ -2634,12 +2662,12 @@ function renderCB(){
   var pm={card:'Credit Card',cash:'Cash',cheque:'Cheque',etransfer:'E-Transfer',eft:'EFT',''  :'-'};
   tbody.innerHTML=filt.map(function(e){
     var opts=['paid','pending','sent','cancelled'].map(function(s){return '<option value="'+s+'"'+(e.status===s?' selected':'')+'>'+sl[s]+'</option>';}).join('');
-    return '<tr><td><strong>'+(e.inv_num||'-')+'</strong></td><td>'+(e.client_name||'-')+'</td>'
-      +'<td>'+(e.send_date||'-')+'</td><td>'+(e.due_date||'-')+'</td>'
+    return '<tr><td><strong>'+esc(e.inv_num||'-')+'</strong></td><td>'+esc(e.client_name||'-')+'</td>'
+      +'<td>'+esc(e.send_date||'-')+'</td><td>'+esc(e.due_date||'-')+'</td>'
       +'<td><strong>$ '+(e.total||0).toFixed(2)+'</strong></td>'
       +'<td style="font-size:11px">'+(pm[e.pay_method||'']||'-')+'</td>'
-      +'<td><select class="ss" onchange="updCBStatus(\''+e.inv_num+'\',this.value)">'+opts+'</select></td>'
-      +'<td><button class="cvt o" onclick="delCB(\''+e.inv_num+'\')">×</button></td></tr>';
+      +'<td><select class="ss" onchange="updCBStatus(\''+jsEsc(e.inv_num)+'\',this.value)">'+opts+'</select></td>'
+      +'<td><button class="cvt o" onclick="delCB(\''+jsEsc(e.inv_num)+'\')">×</button></td></tr>';
   }).join('');
 }
 function updateStats(){
@@ -2745,7 +2773,7 @@ function populateDashClientSelect(nonRepl){
   var names={};
   nonRepl.forEach(function(e){if(e.client_name)names[e.client_name]=true;});
   var list=Object.keys(names).sort();
-  sel.innerHTML='<option value="">All Clients</option>'+list.map(function(n){return '<option value="'+esc(n)+'">'+n+'</option>';}).join('');
+  sel.innerHTML='<option value="">All Clients</option>'+list.map(function(n){return '<option value="'+esc(n)+'">'+esc(n)+'</option>';}).join('');
   sel.value=cur;
 }
 function dismissDueSoon(invNum){
@@ -2920,7 +2948,7 @@ function renderDash(){
       var btnLabel=elig?'+ Late Fee 3%':'⏳ '+fmtDateLong(nextLateFeeEligibleDate(e));
       var btnBg=elig?'#ef4444':'#9ca3af';
       var btnTitle=elig?'Charge 3% late fee and generate a Statement of Account':'Next late fee eligible on '+fmtDateLong(nextLateFeeEligibleDate(e));
-      return '<div class="dash-row"><span><b>'+(e.inv_num||'-')+'</b> — '+(e.client_name||'-')+'</span>'
+      return '<div class="dash-row"><span><b>'+esc(e.inv_num||'-')+'</b> — '+esc(e.client_name||'-')+'</span>'
         +'<span class="dash-row-actions"><span class="days">'+daysOver(e.due_date)+'d overdue · $ '+(e.total||0).toFixed(2)+owedHtml+'</span>'
         +'<button title="'+btnTitle+'" '+(elig?'':'disabled ')+'onclick="genLateFeeStatement(\''+jsEsc(e.inv_num)+'\')" style="padding:4px 10px;background:'+btnBg+';color:#fff;border:none;border-radius:7px;font-size:11px;font-weight:600;'+(elig?'cursor:pointer':'cursor:not-allowed;opacity:.75')+';white-space:nowrap">'+btnLabel+'</button></span></div>';
     }).join('');
@@ -2941,7 +2969,7 @@ function renderDash(){
       var du=-daysOver(e.due_date);
       var dueLabel=du===0?'Due today':du===1?'Due tomorrow':'Due in '+du+' days';
       return '<div class="dash-row">'
-        +'<span class="info"><b>'+(e.inv_num||'-')+'</b> — '+(e.client_name||'-')+' · $ '+(e.total||0).toFixed(2)+'</span>'
+        +'<span class="info"><b>'+esc(e.inv_num||'-')+'</b> — '+esc(e.client_name||'-')+' · $ '+(e.total||0).toFixed(2)+'</span>'
         +'<span class="dash-row-actions"><span class="days soon">'+dueLabel+'</span>'
         +'<button class="dash-mail-btn" onclick="emailDueSoonReminder(\''+jsEsc(e.inv_num)+'\')">✉ Remind</button>'
         +'<button title="Remove from this list" onclick="dismissDueSoon(\''+jsEsc(e.inv_num)+'\')" style="padding:4px 8px;background:#eceef3;color:var(--mut);border:none;border-radius:7px;font-size:11px;cursor:pointer;font-weight:600">✕</button></span></div>';
@@ -2958,7 +2986,7 @@ function renderDash(){
     var color=paidS?'#1a8a4a':ov?'#ef4444':'#f59e0b';
     var owedNow=currentBalanceOwed(e);
     var amtHtml=Math.abs(owedNow-(e.total||0))>0.005?'$ '+(e.total||0).toFixed(2)+'<br><span style="font-size:10px;color:#C0153A">Owing $ '+owedNow.toFixed(2)+'</span>':'$ '+(e.total||0).toFixed(2);
-    return '<tr><td><strong>'+(e.inv_num||'-')+'</strong></td><td>'+(e.client_name||'-')+'</td><td>'+(e.send_date||'-')+'</td><td>'+(e.due_date||'-')+'</td>'
+    return '<tr><td><strong>'+esc(e.inv_num||'-')+'</strong></td><td>'+esc(e.client_name||'-')+'</td><td>'+esc(e.send_date||'-')+'</td><td>'+esc(e.due_date||'-')+'</td>'
       +'<td>'+amtHtml+'</td>'
       +'<td><span class="dot" style="background:'+color+'"></span><span style="font-size:11px;color:'+color+'">'+lbl+'</span></td></tr>';
   }).join(''):'<tr><td colspan="6" style="text-align:center;color:var(--mut);padding:16px">No invoices yet.</td></tr>';
@@ -3099,7 +3127,7 @@ function eventDurationLabel(startT,endT){
 var agendaEvents=[];
 function initAgendaEventsListener(){
   if(!_db)return;
-  _db.collection('cc_events').where('invoiceId','==',null).onSnapshot(function(snap){
+  var unsubscribe=_db.collection('cc_events').where('invoiceId','==',null).onSnapshot(function(snap){
     agendaEvents=[];
     snap.forEach(function(doc){
       var data=doc.data();
@@ -3113,6 +3141,7 @@ function initAgendaEventsListener(){
     updateAgendaTabBadge();
     renderAgendaEventsTab();
   },function(){});
+  _firestoreUnsubs.push(unsubscribe);
 }
 function updateAgendaTabBadge(){
   var badge=document.getElementById('agendaTabBadge');
@@ -3130,12 +3159,16 @@ function renderAgendaEventsTab(){
   agendaEvents.forEach(function(ev){
     var tr=document.createElement('tr');
     var timeLabel=(ev.eventTime||'')+(ev.eventTime&&ev.eventEndTime?'–'+ev.eventEndTime:'');
-    tr.innerHTML='<td>'+(ev.date||'—')+'</td><td>'+timeLabel+'</td><td>'+(ev.clientName||'No name')+'</td>'+
-      '<td>'+(ev.quoteId?ev.quoteId.replace(/^#+/,''):'—')+'</td>'+
-      '<td style="white-space:nowrap;display:flex;gap:6px;">'+
-      '<button class="bg" onclick="loadInvoiceFromEventId(\''+ev.id+'\')">Use this event →</button>'+
-      '<button class="bg" title="Remove from this list (does not delete the event)" onclick="removeFromAgendaTab(\''+ev.id+'\')" style="color:var(--red);border-color:var(--red)">✕</button>'+
-      '</td>';
+    [ev.date||'—',timeLabel,ev.clientName||'No name',ev.quoteId?String(ev.quoteId).replace(/^#+/,''):'—'].forEach(function(value){
+      var td=document.createElement('td');td.textContent=String(value);tr.appendChild(td);
+    });
+    var actions=document.createElement('td');actions.style.cssText='white-space:nowrap;display:flex;gap:6px;';
+    var useBtn=document.createElement('button');useBtn.className='bg';useBtn.textContent='Use this event →';
+    useBtn.addEventListener('click',function(){loadInvoiceFromEventId(ev.id);});
+    var removeBtn=document.createElement('button');removeBtn.className='bg';removeBtn.title='Remove from this list (does not delete the event)';removeBtn.textContent='✕';
+    removeBtn.style.cssText='color:var(--red);border-color:var(--red)';
+    removeBtn.addEventListener('click',function(){removeFromAgendaTab(ev.id);});
+    actions.appendChild(useBtn);actions.appendChild(removeBtn);tr.appendChild(actions);
     tbody.appendChild(tr);
   });
 }
@@ -3345,15 +3378,39 @@ function fbDel(col,id){
     _pendingWrites=Math.max(0,_pendingWrites-1);updateSavingIndicator();
   }
 }
+var _db=null;
+var _auth=null;
+var _firebaseLoading=false;
+var _firebaseReady=false;
+var _firestoreStarted=false;
+var _firestoreUnsubs=[];
+var _verificationEmailSentFor='';
+var _activeAuthUid='';
+// Keep this list aligned with the email allowlist in firestore.rules.
+// This client-side check improves UX; Firestore Security Rules remain the real security boundary.
+var AUTHORIZED_EMAILS=['emmanuelbarbozadasilva@gmail.com'];
+function isAuthorizedClientEmail(email){
+  var normalized=String(email||'').trim().toLowerCase();
+  return AUTHORIZED_EMAILS.map(function(x){return String(x).trim().toLowerCase();}).indexOf(normalized)>=0
+    && normalized!=='replace_with_authorized_email';
+}
 function loadFirebase(){
-  var s1=document.createElement('script');
-  s1.src='https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js';
-  s1.onload=function(){
-    var s2=document.createElement('script');
-    s2.src='https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js';
-    s2.onload=function(){
-      try{
-        var app=firebase.apps.length?firebase.apps[0]:firebase.initializeApp({
+  if(_firebaseLoading||_firebaseReady)return;
+  _firebaseLoading=true;
+  function loadScript(src){
+    return new Promise(function(resolve,reject){
+      var script=document.createElement('script');
+      script.src=src;script.async=true;
+      script.onload=resolve;script.onerror=function(){reject(new Error('Unable to load Firebase SDK.'));};
+      document.head.appendChild(script);
+    });
+  }
+  loadScript('https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js')
+    .then(function(){return loadScript('https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js');})
+    .then(function(){return loadScript('https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js');})
+    .then(function(){
+      if(!firebase.apps.length){
+        firebase.initializeApp({
           apiKey:"AIzaSyDt4UHOAg_V4TAB56qOTOHhEkhLnwXyC3g",
           authDomain:"crazy-cravings-data.firebaseapp.com",
           projectId:"crazy-cravings-data",
@@ -3361,36 +3418,79 @@ function loadFirebase(){
           messagingSenderId:"445386914627",
           appId:"1:445386914627:web:7800ce0e67bcac3b1a8df6"
         });
-        _db=firebase.firestore();
-        flushWriteQueue(); // manda pra frente qualquer gravação que ficou esperando a conexão
-        // Sincronização em tempo real — qualquer alteração feita em outro
-        // computador aparece aqui sozinha, sem precisar recarregar a página.
-        var cols={ledger:'cc_ledger',quotes:'cc_quotes',istatus:'cc_istatus',contacts:'cc_contacts'};
-        Object.keys(cols).forEach(function(col){
-          _db.collection(col).onSnapshot(function(snap){
-            var data=snap.docs.map(function(d){return d.data();});
-            localStorage.setItem(cols[col],JSON.stringify(data));
-            if(col==='ledger'){ledger=data;renderCB();updateStats();renderDash();}
-            if(col==='quotes'){quotes=data;renderQH();autoNum('q');}
-            if(col==='istatus'){iStatus=data;renderIS();renderDash();buildClientDB();checkInvoiceNumLive();}
-            if(col==='contacts'){contacts=data;buildClientDB();if(!editingContactIdLock)renderCT();}
-          },function(err){
-            toast('⚠ Lost connection to the server — showing last saved data. '+(err&&err.message?err.message:''));
-          });
-        });
-        // Vínculo com o Scheduler (ver /areas/crazy-cravings-integration):
-        // se veio de um evento (botão "Generate Invoice"), pré-preenche o invoice
-        loadInvoiceFromEvent();
-        initAgendaEventsListener();
-      }catch(e){
-        toast('⚠ Could not connect to the server. Data shown may be out of date — check your internet and refresh.');
       }
-    };
-    s2.onerror=function(){toast('⚠ Could not load the server connection (Firestore). Check your internet and refresh.');};
-    document.head.appendChild(s2);
-  };
-  s1.onerror=function(){toast('⚠ Could not load the server connection (Firebase). Check your internet and refresh.');};
-  document.head.appendChild(s1);
+      _auth=firebase.auth();
+      _db=firebase.firestore();
+      _firebaseReady=true;
+      _auth.onAuthStateChanged(function(user){
+        if(user&&!isAuthorizedClientEmail(user.email)){
+          stopFirestoreListeners();
+          clearPrivateClientCache();
+          _activeAuthUid='';
+          _auth.signOut().then(function(){
+            showLogin('This account is not authorized to access Crazy Cravings.');
+          });
+          return;
+        }
+        if(user&&user.emailVerified){
+          if(_activeAuthUid&&_activeAuthUid!==user.uid){
+            stopFirestoreListeners();
+            clearPrivateClientCache();
+          }
+          _activeAuthUid=user.uid;
+          _verificationEmailSentFor='';
+          showApp();
+          startFirestoreListeners();
+          return;
+        }
+        if(user&&!user.emailVerified){
+          if(_verificationEmailSentFor===user.uid)return;
+          _verificationEmailSentFor=user.uid;
+          user.sendEmailVerification().then(function(){
+            return _auth.signOut();
+          }).then(function(){
+            showLogin('A verification email was sent to your company address. Verify it, then sign in again.');
+          }).catch(function(){
+            _auth.signOut().finally(function(){showLogin('Your account email is not verified. Ask the administrator to resend the verification email.');});
+          });
+          return;
+        }
+        stopFirestoreListeners();
+        clearPrivateClientCache();
+        _activeAuthUid='';
+        showLogin();
+      },function(){showLogin('Could not verify your sign-in session. Refresh the page and try again.');});
+    })
+    .catch(function(){
+      showLogin('Secure sign-in could not start. Check your internet connection and Firebase configuration.');
+    })
+    .finally(function(){_firebaseLoading=false;});
+}
+function startFirestoreListeners(){
+  if(!_db||!_auth||!_auth.currentUser||!_auth.currentUser.emailVerified||_firestoreStarted)return;
+  _firestoreStarted=true;
+  flushWriteQueue();
+  var cols={ledger:'cc_ledger',quotes:'cc_quotes',istatus:'cc_istatus',contacts:'cc_contacts'};
+  Object.keys(cols).forEach(function(col){
+    var unsubscribe=_db.collection(col).onSnapshot(function(snap){
+      var data=snap.docs.map(function(d){return d.data();});
+      try{localStorage.setItem(cols[col],JSON.stringify(data));}catch(e){}
+      if(col==='ledger'){ledger=data;renderCB();updateStats();renderDash();}
+      if(col==='quotes'){quotes=data;renderQH();autoNum('q');}
+      if(col==='istatus'){iStatus=data;renderIS();renderDash();buildClientDB();checkInvoiceNumLive();}
+      if(col==='contacts'){contacts=data;buildClientDB();if(!editingContactIdLock)renderCT();}
+    },function(err){
+      if(err&&err.code==='permission-denied'){
+        toast('Access denied by Firestore Security Rules. Contact the system administrator.');
+      }else{
+        toast('Connection problem — showing the last available data.');
+      }
+    });
+    _firestoreUnsubs.push(unsubscribe);
+  });
+  // Scheduler integration is only read after an authenticated session is active.
+  loadInvoiceFromEvent();
+  initAgendaEventsListener();
 }
 
 // Set logo as soon as page loads
@@ -3430,6 +3530,8 @@ document.addEventListener('DOMContentLoaded', function(){
     if(ll) ll.src = LOGO_IMG;
   }
 });
+// Firebase Authentication initializes before any private application data is loaded.
+loadFirebase();
 </script>
 </body>
 </html>

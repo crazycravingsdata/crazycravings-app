@@ -1,0 +1,22 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Replace this placeholder with the exact email address(es) authorized
+    // to use the Crazy Cravings application. Email verification is required.
+    function isAuthorizedUser() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in [
+          "emmanuelbarbozadasilva@gmail.com"
+        ];
+    }
+
+    // The app uses shared company data across ledger, quotes, invoices,
+    // contacts and scheduled events. Only explicitly approved accounts
+    // can access these documents.
+    match /{document=**} {
+      allow read, write: if isAuthorizedUser();
+    }
+  }
+}
