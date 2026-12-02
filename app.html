@@ -813,7 +813,7 @@ function getAmt(it){
 }
 function esc(v){return String(v||'').replace(/"/g,'&quot;');}
 // pro PDF, a cidade sempre aparece como "Cidade, ON"
-function cityForPDF(city){city=(city||'').trim();return city?city+', ON':'';}
+function cityForPDF(city){city=(city||'').trim().replace(/[,\s]+(ON|Ontario)\.?$/i,'').trim();return city?city+', ON':'';}
 function jsEsc(v){return String(v||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'");}
 var EVENT_TYPES=['Corporate','School','Movie Shoot','Wedding','Birthday Party','Public Event','Other'];
 
@@ -1745,6 +1745,26 @@ function currentBalanceOwed(en){
   var lateFees=(en.late_fee_charges||[]).reduce(function(s,c){return s+c.amount;},0);
   return (en.total||0)+lateFees-(en.amount_received||0);
 }
+// Pagamento recebido até a data informada (YYYY-MM-DD).
+// Sem received_date, o valor conta como já recebido.
+function paymentsUpTo(en,dateStr){
+  var amt=en.amount_received||0;
+  if(!amt)return 0;
+  if(!en.received_date||!dateStr)return amt;
+  return en.received_date<=dateStr?amt:0;
+}
+// Base do juro = saldo restante na data do juro:
+// total + juros anteriores - pagamentos recebidos até essa data.
+function lateFeeBase(en,priorCharges,dateStr){
+  var prior=(priorCharges||[]).reduce(function(s,c){return s+c.amount;},0);
+  return Math.max(0,(en.total||0)+prior-paymentsUpTo(en,dateStr));
+}
+function lateFeeSlotDate(en,i){
+  var term=netDays((en.data&&en.data.ev_net)||en.ev_net||'NET 30');
+  var d=new Date(en.due_date+'T12:00:00');
+  d.setDate(d.getDate()+i*term);
+  return d.toISOString().slice(0,10);
+}
 // Data programada de cada juro: vencimento + N períodos (15/30/60...), sendo N o
 // número de juros já cobrados antes deste. Ex: NET 30, vence 22/ago:
 // 1º juro cai em 22/ago (o próprio vencimento), 2º juro em 21/set (22/ago + 30d), etc.
@@ -1795,12 +1815,12 @@ function lateFeeChipsHtml(en,term,showCount){
 // anteriores sejam cobrados em dia) — só pra dar uma ideia na tela; o valor
 // real é sempre recalculado no momento exato da cobrança.
 function estimateLateFeeAmount(en,slotIndex){
-  var charges=en.late_fee_charges||[];
-  var running=(en.total||0)+charges.reduce(function(s,c){return s+c.amount;},0);
+  var charges=(en.late_fee_charges||[]).slice();
   var fee=0;
   for(var i=charges.length;i<=slotIndex;i++){
-    fee=parseFloat((running*0.03).toFixed(2));
-    running+=fee;
+    var ds=en.due_date?lateFeeSlotDate(en,i):null;
+    fee=parseFloat((lateFeeBase(en,charges,ds)*0.03).toFixed(2));
+    charges.push({date:ds,amount:fee});
   }
   return fee;
 }
@@ -1817,6 +1837,14 @@ function genStatement(num){
   var received=parseFloat(input);
   if(isNaN(received)||received<0){toast('Enter a valid amount.');return;}
   en.amount_received=received;
+  if(received>0){
+    var dIn=prompt('Date payment was received (YYYY-MM-DD):',en.received_date||new Date().toISOString().slice(0,10));
+    if(dIn===null)return;
+    dIn=dIn.trim();
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(dIn)){toast('Enter the date as YYYY-MM-DD.');return;}
+    en.received_date=dIn;
+    fbUpdate('istatus',num,{received_date:dIn});
+  }
   localStorage.setItem('cc_istatus',JSON.stringify(iStatus));
   // update() em vez de set() — só grava o campo amount_received, sem sobrescrever
   // nada mais que outro aparelho possa ter alterado nesse meio-tempo (ex: um juro
@@ -1849,11 +1877,12 @@ function chargeLateFeeAtomic(num,slotIndex){
         var e2=new Error('WRONG_SLOT'); // outro aparelho já cobrou nesse meio-tempo
         throw e2;
       }
-      var priorLateFees=charges.reduce(function(s,c){return s+c.amount;},0);
-      var runningTotal=(en.total||0)+priorLateFees;
-      var newFee=parseFloat((runningTotal*0.03).toFixed(2));
       var scheduledDate=nextLateFeeEligibleDate(en);
       var scheduledDateStr=scheduledDate?scheduledDate.toISOString().slice(0,10):new Date().toISOString().slice(0,10);
+      // 3% sobre o saldo restante na data do juro (já descontando pagamentos)
+      var runningTotal=lateFeeBase(en,charges,scheduledDateStr);
+      if(runningTotal<=0)throw new Error('NO_BALANCE');
+      var newFee=parseFloat((runningTotal*0.03).toFixed(2));
       var newCharges=charges.concat([{date:scheduledDateStr,amount:newFee}]);
       tx.update(ref,{late_fee_charges:newCharges});
       return {en:en,newFee:newFee,newCharges:newCharges};
@@ -1869,7 +1898,9 @@ function chargeLateFeeAtomic(num,slotIndex){
     toast('Late fee of $ '+result.newFee.toFixed(2)+' charged! Balance owed: $ '+currentBalanceOwed(enLocal).toFixed(2));
   }).catch(function(err){
     _pendingWrites=Math.max(0,_pendingWrites-1);updateSavingIndicator();
-    if(err&&err.message==='NOT_ELIGIBLE'){
+    if(err&&err.message==='NO_BALANCE'){
+      alert('No balance owed on this date. No late fee to charge.');
+    } else if(err&&err.message==='NOT_ELIGIBLE'){
       alert('This late fee isn\'t available yet — it unlocks on '+fmtDateLong(err.nextDate)+'.');
     } else if(err&&err.message==='WRONG_SLOT'){
       alert('This charge was already applied — probably from another device just now. Refreshing the schedule.');
@@ -1877,6 +1908,39 @@ function chargeLateFeeAtomic(num,slotIndex){
     } else {
       alert('Could not charge the late fee: '+(err&&err.message?err.message:'unknown error')+'. Please try again.');
     }
+  });
+}
+// Recalcula todos os juros já cobrados com a regra do saldo restante.
+// Mantém as datas. Corrige registros antigos.
+function recalcLateFeesAtomic(num,cb){
+  if(!_db){toast('⚠ Sem conexão com o servidor no momento — tente de novo em alguns segundos.');return;}
+  var ref=_db.collection('istatus').doc(num.replace(/[^a-zA-Z0-9]/g,'_'));
+  _pendingWrites++;updateSavingIndicator();
+  _db.runTransaction(function(tx){
+    return tx.get(ref).then(function(doc){
+      if(!doc.exists)throw new Error('Invoice not found on the server.');
+      var en=doc.data();
+      var old=en.late_fee_charges||[];
+      var fixed=[];
+      old.forEach(function(c){
+        var amt=parseFloat((lateFeeBase(en,fixed,c.date)*0.03).toFixed(2));
+        if(amt>0)fixed.push({date:c.date,amount:amt});
+      });
+      tx.update(ref,{late_fee_charges:fixed});
+      var oldSum=old.reduce(function(s,c){return s+c.amount;},0);
+      var newSum=fixed.reduce(function(s,c){return s+c.amount;},0);
+      return {fixed:fixed,diff:oldSum-newSum};
+    });
+  }).then(function(r){
+    _pendingWrites=Math.max(0,_pendingWrites-1);updateSavingIndicator();
+    var enLocal=iStatus.find(function(x){return x.inv_num===num;});
+    if(enLocal){enLocal.late_fee_charges=r.fixed;localStorage.setItem('cc_istatus',JSON.stringify(iStatus));}
+    renderIS();renderDash();
+    toast(r.diff>0.004?'Late fees recalculated. Reduced by $ '+r.diff.toFixed(2):'Late fees already correct.');
+    if(cb)cb(enLocal);
+  }).catch(function(err){
+    _pendingWrites=Math.max(0,_pendingWrites-1);updateSavingIndicator();
+    alert('Could not recalculate: '+(err&&err.message?err.message:'unknown error'));
   });
 }
 function genLateFeeStatement(num){
@@ -1923,7 +1987,10 @@ function buildStatementPDF(en){
     var dl=c.date?new Date(c.date+'T12:00:00').toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}):'';
     rows.push(['Late Fee 3%'+(dl?' — '+dl:'')+(lateFees.length>1?' (charge '+(i+1)+')':''),c.amount]);
   });
-  if(received>0)rows.push(['Amount Received',-received]);
+  if(received>0){
+    var rdl=en.received_date?new Date(en.received_date+'T12:00:00').toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}):'';
+    rows.push(['Amount Received'+(rdl?' — '+rdl:''),-received]);
+  }
   rows.forEach(function(r,idx){
     var ry=tT+idx*rH;
     if(idx%2===0){doc.setFillColor(254,240,243);doc.rect(L,ry,tW,rH,'F');}
@@ -2099,6 +2166,7 @@ function openInvoiceDetailModal(invNum){
     +'</select></div>'
     +'<div style="display:flex;flex-direction:column;gap:8px">'
     +(en.late_fee_charges&&en.late_fee_charges.length?'<button id="ivm-reprint" class="cvt" style="padding:10px;background:#7c3aed">📄 Reprint Current Statement</button>':'')
+    +(en.late_fee_charges&&en.late_fee_charges.length?'<button id="ivm-recalc" class="cvt s" style="padding:10px">↻ Recalculate Late Fees (deduct payments)</button>':'')
     +'<button id="ivm-pdf" class="cvt" style="padding:10px;background:#1a8a4a">📄 Generate Invoice PDF</button>'
     +'<button id="ivm-statement" class="cvt" style="padding:10px;background:#7c3aed">📄 Generate Statement (record payment received)</button>'
     +'<div style="display:flex;gap:8px">'
@@ -2131,6 +2199,12 @@ function openInvoiceDetailModal(invNum){
   }
   var reprintBtn=ov.querySelector('#ivm-reprint');
   if(reprintBtn)reprintBtn.addEventListener('click',function(){buildStatementPDF(en);});
+  var recalcBtn=ov.querySelector('#ivm-recalc');
+  if(recalcBtn)recalcBtn.addEventListener('click',function(){
+    if(!confirm('Recalculate all late fees for '+en.inv_num+' using the remaining balance on each date?'))return;
+    ov.remove();
+    recalcLateFeesAtomic(en.inv_num);
+  });
   ov.querySelector('#ivm-statement').addEventListener('click',function(){ov.remove();genStatement(en.inv_num);});
   ov.querySelector('#ivm-status').addEventListener('change',function(){
     en.status=this.value;
